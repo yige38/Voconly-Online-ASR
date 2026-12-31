@@ -429,6 +429,7 @@ pub fn check_model_available_with_cache(
 fn get_model_backend_str(model_id: &str) -> String {
     match get_model_backend(model_id) {
         crate::backends::BackendType::TranscribeCpp => "transcribe_cpp".to_string(),
+        crate::backends::BackendType::CloudOpenAi => "cloud_openai".to_string(),
     }
 }
 
@@ -967,6 +968,7 @@ pub async fn download_model_from_url(
     // Use unified detection from preset table
     let backend_type = backend.unwrap_or_else(|| match get_model_backend(&model_id) {
         crate::backends::BackendType::TranscribeCpp => "transcribe_cpp".to_string(),
+        crate::backends::BackendType::CloudOpenAi => "cloud_openai".to_string(),
     });
 
     if check_model_available_with_cache(&model_id, Some(&backend_type), Some(&services)) {
@@ -1038,6 +1040,7 @@ pub fn get_model_storage_path_cmd(
     let backend_type = backend.unwrap_or_else(|| {
         match get_model_backend(&model_id) {
             crate::backends::BackendType::TranscribeCpp => "transcribe_cpp".to_string(),
+            crate::backends::BackendType::CloudOpenAi => "cloud_openai".to_string(),
         }
     });
     let path = get_model_path_from_preset(&model_id)?;

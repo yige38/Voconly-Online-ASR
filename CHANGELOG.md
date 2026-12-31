@@ -1,4 +1,18 @@
 # Changelog
+## [0.5.35] - 2026-12-31
+
+### 新增功能
+1. **云端 ASR（OpenAI 兼容）**：新增云端语音识别后端，与本地 GGUF 模型并存，通过「语音模型」页的开关切换。支持标准转写接口 / 多模态对话接口 / DashScope 原生接口，自动探测可用方式；支持模型列表自动获取、连接测试、系统代理开关。开启后无需下载本地模型。
+2. **关于页隐私说明**：明确音频默认本地处理，仅在手动开启云端 ASR 时发送到用户配置的接口。
+
+---
+
+### New Features
+1. **Cloud ASR (OpenAI-compatible)**: new cloud speech recognition backend coexisting with local GGUF models, toggled from the Voice Models page. Supports standard transcriptions / multimodal chat / DashScope native APIs with auto-detection, model list fetching, connection test and a system-proxy toggle. No local model download required when enabled.
+2. **Privacy note in About**: audio stays local by default and is only sent to the user-configured endpoint when Cloud ASR is manually enabled.
+
+===
+
 ## [0.5.34] - 2026-12-21
 
 ### 问题修复

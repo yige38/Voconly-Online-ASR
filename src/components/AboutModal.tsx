@@ -102,6 +102,7 @@ export default function AboutModal({ isOpen, onClose }: AboutModalProps) {
           <div>
             <p className="text-xs text-gray-400 mb-2">{t('about.project')}</p>
             <p className="text-sm text-gray-700">{t('about.description')}</p>
+            <p className="text-xs text-gray-500 mt-2">{t('about.privacyNote')}</p>
           </div>
 
           {/* Divider */}

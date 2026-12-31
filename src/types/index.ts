@@ -169,6 +169,37 @@ export interface AppConfig {
   asrIdleTimeoutSeconds?: number;
   /** 输出文字脚本：简体中文 或 繁体中文，默认 'zh-CN' */
   outputScript?: 'zh-CN' | 'zh-TW';
+  /** 云端 ASR 配置（默认关闭，开启后本地模型被忽略） */
+  cloudAsr?: CloudAsrConfig;
+}
+
+/** 云端 ASR 请求方式 */
+export type CloudAsrApiStyle = 'auto' | 'transcriptions' | 'chat_audio' | 'dashscope';
+
+/** 云端 ASR（OpenAI 兼容 / DashScope）配置 */
+export interface CloudAsrConfig {
+  /** 启用云端识别 */
+  enabled: boolean;
+  /** 接口地址，如 https://host/compatible-mode/v1 */
+  baseUrl: string;
+  /** API Key（Bearer 认证） */
+  apiKey: string;
+  /** ASR 模型名称 */
+  model: string;
+  /** 请求方式 */
+  apiStyle: CloudAsrApiStyle;
+  /** 单次请求总超时（秒） */
+  timeoutSecs: number;
+  /** 是否跟随系统代理（默认 true；false 时云端 ASR 直连） */
+  useSystemProxy: boolean;
+}
+
+/** 云端 ASR 测试连接结果（与 Rust TestCloudAsrResult 匹配） */
+export interface TestCloudAsrResult {
+  ok: boolean;
+  message: string;
+  style?: string;
+  elapsedMs: number;
 }
 
 // 麦克风设备

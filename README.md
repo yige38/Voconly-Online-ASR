@@ -1,4 +1,4 @@
-﻿# Voconly — Voice in. Text out. Done.
+﻿# Voconly (online ASR) — Voice in. Text out. Done.
 
 **Speak naturally. Voconly transcribes locally, refines with AI, and puts finished text right at your cursor — in any app.**
 
@@ -92,7 +92,7 @@ Browsers, Word, Notion, VS Code, WeChat, your email client — if you can type t
 
 You're not locked into a single AI stack. Choose between fully local workflows or connect your preferred cloud models.
 
-- **ASR:** Whisper · SenseVoice · Parakeet · Qwen-ASR
+- **ASR:** Whisper · SenseVoice · Parakeet · Qwen-ASR · Cloud ASR (OpenAI-compatible, optional)
 - **LLM:** Ollama (local) + major cloud API providers
 - **Audio formats:** WAV · MP3 · M4A · OGG · FLAC (pure Rust processing, no ffmpeg required)
 
@@ -129,6 +129,7 @@ Platforms
 ### Done
 
 -   Local ASR: Whisper / SenseVoice / Parakeet / Qwen-ASR
+-   Cloud ASR (optional): any OpenAI-compatible endpoint, toggle in Voice Models settings
 
 -   Real-time transcription for every model
 

@@ -2290,6 +2290,9 @@ fn main() {
             commands::transcribe::transcribe_audio_streaming,
             commands::transcribe::cleanup_all_resources,
             commands::transcribe::get_audio_duration,
+            // Cloud ASR commands
+            commands::cloud_asr::test_cloud_asr,
+            commands::cloud_asr::list_cloud_asr_models,
             commands::model::load_model_by_id,
             commands::model::unload_model,
             commands::model::switch_asr_model,

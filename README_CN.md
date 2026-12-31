@@ -1,4 +1,4 @@
-# Voconly — 语音进，文字出，搞定。
+# Voconly (online ASR) — 语音进，文字出，搞定。
 
 **开源、本地优先的 Wispr Flow 替代方案 —— 支持 Windows 和 macOS。**
 
@@ -93,7 +93,7 @@ Voconly 把语音变成**成品文字**。
 
 你不必被绑定在某一家 AI 服务商上。可以选择完全本地的工作流，也可以接入你喜欢的云端模型。
 
-- **语音识别（ASR）：** Whisper · SenseVoice · Parakeet · Qwen-ASR
+- **语音识别（ASR）：** Whisper · SenseVoice · Parakeet · Qwen-ASR · 云端 ASR（OpenAI 兼容，可选）
 - **大语言模型（LLM）：** Ollama（本地）+ 主流云端 API 服务商
 - **音频格式：** WAV · MP3 · M4A · OGG · FLAC（纯 Rust 处理，无需 ffmpeg）
 
@@ -131,6 +131,7 @@ Voconly 把语音变成**成品文字**。
 ### 已完成
 
 -   本地 ASR：Whisper / SenseVoice / Parakeet / Qwen-ASR
+-   云端 ASR（可选）：任意 OpenAI 兼容接口，在「语音模型」设置中开关
 
 -   所有模型的实时转写
 

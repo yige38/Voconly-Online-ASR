@@ -140,6 +140,62 @@ impl Default for GlobalModelConfig {
     }
 }
 
+/// 云端 ASR 配置（OpenAI 兼容 / DashScope）
+///
+/// 启用后，ModelManager 会跳过本地 GGUF 模型，直接使用云端后端。
+/// 所有字段均有 serde 默认值，旧配置文件可正常加载。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudAsrConfig {
+    /// 是否启用云端识别（默认 false，关闭时行为与旧版本完全一致）
+    #[serde(default)]
+    pub enabled: bool,
+    /// OpenAI 兼容接口地址，如 https://host/compatible-mode/v1
+    #[serde(default)]
+    pub base_url: String,
+    /// API Key（Bearer 认证）
+    #[serde(default)]
+    pub api_key: String,
+    /// ASR 模型名称，如 qwen-audio-3.0-asr-flash
+    #[serde(default)]
+    pub model: String,
+    /// 请求方式："auto" | "transcriptions" | "chat_audio" | "dashscope"
+    #[serde(default = "default_cloud_asr_api_style")]
+    pub api_style: String,
+    /// 单次请求总超时（秒）
+    #[serde(default = "default_cloud_asr_timeout")]
+    pub timeout_secs: u64,
+    /// 是否跟随系统代理（默认 true，与软件其他网络功能一致；false 时云端 ASR 直连）
+    #[serde(default = "default_cloud_asr_use_proxy")]
+    pub use_system_proxy: bool,
+}
+
+fn default_cloud_asr_api_style() -> String {
+    "auto".to_string()
+}
+
+fn default_cloud_asr_timeout() -> u64 {
+    120
+}
+
+fn default_cloud_asr_use_proxy() -> bool {
+    true
+}
+
+impl Default for CloudAsrConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            base_url: String::new(),
+            api_key: String::new(),
+            model: String::new(),
+            api_style: default_cloud_asr_api_style(),
+            timeout_secs: default_cloud_asr_timeout(),
+            use_system_proxy: default_cloud_asr_use_proxy(),
+        }
+    }
+}
+
 /// GGUF model configuration for transcribe-cpp backend
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -587,6 +643,9 @@ pub struct AppConfig {
     /// 默认 "zh-CN"
     #[serde(default = "default_output_script")]
     pub output_script: String,
+    /// 云端 ASR 配置（默认关闭，不影响本地模型流程）
+    #[serde(default)]
+    pub cloud_asr: CloudAsrConfig,
 }
 
 /// 默认输出文字脚本
@@ -681,6 +740,7 @@ impl Default for AppConfig {
             custom_asr_model_dirs: Vec::new(),
             asr_idle_timeout_seconds: default_asr_idle_timeout(), // 默认 5 分钟
             output_script: default_output_script(), // 默认简体中文
+            cloud_asr: CloudAsrConfig::default(), // 默认关闭云端 ASR
         }
     }
 }

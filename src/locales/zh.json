@@ -162,7 +162,6 @@
       "parakeet-unified-en-0.6b-Q5_K_M": "英语专项优化，支持流式推理，最低160ms延迟",
       "whisper-large-v3-turbo-Q5_K_M": "99种语言覆盖，内置翻译功能"
     },
-    "recommended": "推荐",
     "configured": "已配置",
     "setup": "配置",
     "downloadModel": "下载模型",
@@ -418,7 +417,31 @@
     "asrQuantizationPriority": "当模型提供多个量化版本时，系统将自动使用最高精度版本（F16 > Q8 > Q6 > Q5 > Q4），暂不支持手动选择量化版本。",
     "asrDownloadHint": "下载后将模型文件放入默认 models 目录，或通过「导入外部模型」按钮添加模型文件夹即可使用。",
     "modelFileNotFound": "模型文件不存在",
-    "modelFileNotFoundDesc": "该模型文件已被移除，请重新下载"
+    "modelFileNotFoundDesc": "该模型文件已被移除，请重新下载",
+    "cloudAsrTitle": "云端 ASR（OpenAI 兼容）",
+    "cloudAsrSubtitle": "使用云端接口进行语音识别，开启后本地模型将被忽略",
+    "cloudAsrEnable": "启用云端识别",
+    "cloudAsrLocalIgnored": "云端识别已开启：本地 ASR 模型将被忽略，无需下载模型。关闭开关即可恢复本地识别。",
+    "cloudAsrBaseUrl": "接口地址",
+    "cloudAsrBaseUrlPlaceholder": "https://example.com/compatible-mode/v1",
+    "cloudAsrApiKey": "API Key",
+    "cloudAsrModel": "模型名称",
+    "cloudAsrModelPlaceholder": "例如 qwen-audio-3.0-asr-flash",
+    "cloudAsrFetchModels": "获取模型",
+    "cloudAsrFetchingModels": "获取中…",
+    "cloudAsrModelsFetched": "已获取 {{count}} 个模型",
+    "cloudAsrApiStyle": "请求方式",
+    "cloudAsrStyleAuto": "自动",
+    "cloudAsrStyleTranscriptions": "标准转写接口",
+    "cloudAsrStyleChatAudio": "多模态对话接口",
+    "cloudAsrStyleDashscope": "DashScope 原生接口",
+    "cloudAsrTest": "测试连接",
+    "cloudAsrTesting": "测试中…",
+    "cloudAsrTestOk": "连接正常",
+    "cloudAsrTestFailed": "连接失败",
+    "asrRequiredBadge": "必须选择",
+    "cloudAsrUseProxy": "跟随系统代理",
+    "cloudAsrUseProxyDesc": "开启时云端 ASR 请求经过系统代理（与软件其他联网功能一致）；关闭后云端 ASR 直连，不影响其他功能。"
   },
   "dialog": {
     "modelNotDownloaded": "模型未下载",
@@ -829,7 +852,8 @@
     "github": "github.com/xinkyle/Voconly",
     "acknowledgments": "致谢",
     "licenseLabel": "开源协议",
-    "license": "MIT License"
+    "license": "MIT License",
+    "privacyNote": "音频默认在本地处理，不会上传；除非您手动开启云端 ASR，届时音频仅发送到您配置的云端接口地址用于识别。"
   },
   "languages": {
     "auto": "自动检测",

@@ -9,12 +9,16 @@ use tauri::Emitter;
 use crate::backends::{
     BackendType, LoadStrategy, SpeechBackend, StreamingBackend, TranscribeCppBackend,
 };
-use crate::config::{AppConfig, Model, ModelRef};
+use crate::backends::cloud_asr::{self, CloudAsrBackend};
+use crate::config::{AppConfig, CloudAsrConfig, Model, ModelRef};
 use crate::presets::{scan_available_asr_models, get_base_model_id, ModelPreset};
 use crate::utils::downloader::{get_model_path, get_model_storage_dir};
 use crate::utils::extract_quant_suffix;
 use log::{info, warn};
 use sysinfo::System;
+
+/// 云端 ASR 后端在 loaded_models 中的固定缓存键
+pub const CLOUD_ASR_MODEL_ID: &str = "cloud-openai";
 
 /// Backend enum for supporting both trait object and streaming operations
 ///
@@ -25,6 +29,8 @@ use sysinfo::System;
 pub enum BackendEnum {
     /// TranscribeCpp backend (supports streaming)
     TranscribeCpp(TranscribeCppBackend),
+    /// Cloud ASR backend (OpenAI-compatible / DashScope, no streaming)
+    CloudOpenAi(CloudAsrBackend),
 }
 
 impl SpeechBackend for BackendEnum {
@@ -43,24 +49,28 @@ impl SpeechBackend for BackendEnum {
     ) -> std::io::Result<crate::backends::TranscribeResult> {
         match self {
             BackendEnum::TranscribeCpp(backend) => backend.transcribe(audio, params),
+            BackendEnum::CloudOpenAi(backend) => backend.transcribe(audio, params),
         }
     }
 
     fn memory_usage(&self) -> u64 {
         match self {
             BackendEnum::TranscribeCpp(backend) => backend.memory_usage(),
+            BackendEnum::CloudOpenAi(backend) => backend.memory_usage(),
         }
     }
 
     fn backend_type(&self) -> BackendType {
         match self {
             BackendEnum::TranscribeCpp(_) => BackendType::TranscribeCpp,
+            BackendEnum::CloudOpenAi(_) => BackendType::CloudOpenAi,
         }
     }
 
     fn supports_streaming(&self) -> bool {
         match self {
             BackendEnum::TranscribeCpp(backend) => backend.supports_streaming(),
+            BackendEnum::CloudOpenAi(backend) => backend.supports_streaming(),
         }
     }
 }
@@ -82,6 +92,10 @@ impl BackendEnum {
                 }
                 result
             }
+            BackendEnum::CloudOpenAi(_) => {
+                log::debug!("[BackendEnum] Cloud ASR backend does not support streaming");
+                None
+            }
         }
     }
 
@@ -89,6 +103,7 @@ impl BackendEnum {
     pub fn get_capabilities(&self) -> Option<&crate::backends::GgufCapabilities> {
         match self {
             BackendEnum::TranscribeCpp(backend) => Some(backend.get_capabilities()),
+            BackendEnum::CloudOpenAi(_) => None,
         }
     }
 
@@ -101,6 +116,7 @@ impl BackendEnum {
             BackendEnum::TranscribeCpp(backend) => {
                 backend.add_duration_and_check_recreate(duration_ms)
             }
+            BackendEnum::CloudOpenAi(_) => false,
         }
     }
 
@@ -113,6 +129,7 @@ impl BackendEnum {
             BackendEnum::TranscribeCpp(backend) => {
                 backend.recreate_session().is_ok()
             }
+            BackendEnum::CloudOpenAi(_) => false,
         }
     }
 }
@@ -239,6 +256,8 @@ fn preset_to_model(preset: &ModelPreset, quant_override: Option<&str>) -> Option
             log::debug!("[preset_to_model] GGUF验证: path={}, exists={}, is_file={}", model_path.display(), file_exists, is_file);
             file_exists && is_file
         }
+        // 云端后端无本地文件（此路径不会走到，仅为穷尽匹配）
+        BackendType::CloudOpenAi => false,
     };
 
     if !exists {
@@ -299,10 +318,61 @@ pub struct ModelManager {
 impl ModelManager {
     /// 创建新的模型管理器
     pub fn new(config: Arc<Mutex<AppConfig>>) -> Self {
+        // 注入云端 ASR 配置（供 SpeechBackend::load 静态入口使用）
+        if let Ok(cfg) = config.lock() {
+            cloud_asr::set_cloud_asr_config(cfg.cloud_asr.clone());
+        }
         Self {
             loaded_models: HashMap::new(),
             config,
         }
+    }
+
+    /// 读取当前生效的云端 ASR 配置（仅 enabled=true 时返回 Some）
+    fn active_cloud_asr_config(&self) -> Option<CloudAsrConfig> {
+        self.config.lock().ok().and_then(|c| {
+            if c.cloud_asr.enabled {
+                Some(c.cloud_asr.clone())
+            } else {
+                None
+            }
+        })
+    }
+
+    /// 加载/复用云端 ASR 后端（跳过本地模型文件查找与校验）
+    fn load_cloud_backend(&mut self, cfg: CloudAsrConfig) -> Result<Arc<LoadedModel>, String> {
+        // 刷新全局注入点，保证 trait load() 入口也能拿到最新配置
+        cloud_asr::set_cloud_asr_config(cfg.clone());
+
+        if let Some(arc) = self.loaded_models.get(CLOUD_ASR_MODEL_ID) {
+            // 热更新配置（用户修改接口地址/Key/模型后立即生效）
+            if let BackendEnum::CloudOpenAi(backend) = &arc.backend {
+                backend.update_config(cfg);
+            }
+            arc.touch();
+            return Ok(Arc::clone(arc));
+        }
+
+        info!("[ModelManager] 云端 ASR 已启用，创建 CloudOpenAi 后端（跳过本地模型）");
+        let backend = CloudAsrBackend::new(cfg)
+            .map_err(|e| format!("Failed to create cloud ASR backend: {}", e))?;
+
+        let init_timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+
+        let loaded = Arc::new(LoadedModel {
+            backend: BackendEnum::CloudOpenAi(backend),
+            loaded_at: Instant::now(),
+            last_used_timestamp: AtomicU64::new(init_timestamp),
+            memory_mb: 0,
+            model_path: None,
+            capabilities: None,
+        });
+        self.loaded_models
+            .insert(CLOUD_ASR_MODEL_ID.to_string(), Arc::clone(&loaded));
+        Ok(loaded)
     }
 
     /// 获取全局 ASR 模型 ID
@@ -353,6 +423,11 @@ impl ModelManager {
     /// 用于模型能力检测（如 probe_gguf_capabilities）。
     /// 仅返回 GGUF 模型的路径。
     pub fn get_model_path_for_scene(&self, scene_id: &str) -> Option<std::path::PathBuf> {
+        // 云端模式：无本地模型文件，返回 None（capture 会自动走分段通道）
+        if self.active_cloud_asr_config().is_some() {
+            return None;
+        }
+
         // 获取模型配置
         let model_id = self.get_model_id_for_scene(scene_id).ok()?;
         let model_config = self.get_model_config(&model_id).ok()?;
@@ -456,6 +531,12 @@ impl ModelManager {
     fn get_models_in_use(&self) -> std::collections::HashSet<String> {
         let mut in_use = std::collections::HashSet::new();
 
+        // 云端模式下，云端后端视为在用（本地模型可被清理释放内存）
+        if self.active_cloud_asr_config().is_some() {
+            in_use.insert(CLOUD_ASR_MODEL_ID.to_string());
+            return in_use;
+        }
+
         // 添加全局 ASR 模型
         if let Ok(model_id) = self.get_global_asr_model() {
             if !model_id.is_empty() {
@@ -520,6 +601,7 @@ impl ModelManager {
         // 估算所需内存：文件大小 × 系数（考虑加载后内存膨胀）
         let memory_multiplier = match model_config.backend {
             BackendType::TranscribeCpp => 1.1, // GGUF 模型内存效率高
+            BackendType::CloudOpenAi => 1.0,   // 云端后端无本地文件
         };
         let required_mb = (file_size_mb as f64 * memory_multiplier) as u64;
 
@@ -556,6 +638,12 @@ impl ModelManager {
     ) -> Result<Arc<LoadedModel>, String> {
         info!("[ModelManager] 请求加载模型: {}", model_id);
 
+        // 云端 ASR 启用时：忽略传入的 model_id，直接返回云端后端，
+        // 不查找/校验本地模型文件，也不触发下载逻辑
+        if let Some(cfg) = self.active_cloud_asr_config() {
+            return self.load_cloud_backend(cfg);
+        }
+
         // 检查是否已加载
         if let Some(arc) = self.loaded_models.get(model_id) {
             info!("[ModelManager] 模型 {} 已在内存中，返回现有实例", model_id);
@@ -585,6 +673,10 @@ impl ModelManager {
 
         // 根据后端类型创建对应的后端实例
         let backend: BackendEnum = match model_config.backend {
+            // 云端后端已在函数入口处理，此处仅为穷尽匹配
+            BackendType::CloudOpenAi => {
+                return Err("Cloud ASR backend is handled at load_model entry".to_string());
+            }
             BackendType::TranscribeCpp => {
                 info!("[ModelManager] 创建 TranscribeCpp 后端...");
 
@@ -708,6 +800,12 @@ impl ModelManager {
     /// 返回 Arc<LoadedModel>，持有模型的共享所有权。
     /// 调用方可以安全地在释放 ModelManager 锁后继续使用模型。
     pub fn get_or_load_model(&mut self, scene_id: &str) -> Result<Arc<LoadedModel>, String> {
+        // 云端 ASR 启用时：直接返回云端后端，跳过本地模型查找/加载/下载
+        if let Some(cfg) = self.active_cloud_asr_config() {
+            log::debug!("[ModelManager] 云端 ASR 模式 (场景: {})", scene_id);
+            return self.load_cloud_backend(cfg);
+        }
+
         // 使用全局 ASR 模型（忽略 scene_id，保留参数用于向后兼容）
         let model_id = self.get_global_asr_model()?;
         log::debug!("[ModelManager] 全局 ASR 模型: {} (场景: {})", model_id, scene_id);
@@ -801,6 +899,32 @@ impl ModelManager {
     /// 返回: Ok(model_id) 成功加载的模型 ID，Err(error) 加载失败的错误信息
     pub fn preload_always_models(&mut self, app_handle: Option<tauri::AppHandle>) -> Result<String, String> {
         info!("[ModelManager] 开始预加载全局 ASR 模型...");
+
+        // 云端 ASR 启用时：仅创建轻量云端后端，不预加载本地模型
+        if let Some(cfg) = self.active_cloud_asr_config() {
+            if let Some(ref handle) = app_handle {
+                let _ = handle.emit("asr-model-loading", &serde_json::json!({ "modelId": CLOUD_ASR_MODEL_ID }));
+            }
+            return match self.load_cloud_backend(cfg) {
+                Ok(_) => {
+                    info!("[ModelManager] 云端 ASR 后端就绪");
+                    if let Some(ref handle) = app_handle {
+                        let _ = handle.emit("asr-model-loaded", &serde_json::json!({ "modelId": CLOUD_ASR_MODEL_ID }));
+                    }
+                    Ok(CLOUD_ASR_MODEL_ID.to_string())
+                }
+                Err(e) => {
+                    warn!("[ModelManager] 云端 ASR 后端创建失败: {}", e);
+                    if let Some(ref handle) = app_handle {
+                        let _ = handle.emit("asr-model-load-failed", &serde_json::json!({
+                            "modelId": CLOUD_ASR_MODEL_ID,
+                            "error": &e
+                        }));
+                    }
+                    Err(e)
+                }
+            };
+        }
 
         // 获取全局 ASR 模型
         let model_id = match self.get_global_asr_model() {

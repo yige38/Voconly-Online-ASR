@@ -5,6 +5,7 @@ use std::path::Path;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackendType {
     TranscribeCpp, // GGUF 模型（GPU 加速）
+    CloudOpenAi,   // 云端 ASR（OpenAI 兼容 / DashScope）
 }
 
 impl Default for BackendType {
@@ -25,6 +26,7 @@ impl std::fmt::Display for BackendType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BackendType::TranscribeCpp => write!(f, "transcribe_cpp"),
+            BackendType::CloudOpenAi => write!(f, "cloud_openai"),
         }
     }
 }
@@ -35,6 +37,7 @@ impl std::str::FromStr for BackendType {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.to_lowercase().as_str() {
             "transcribe_cpp" | "transcribecpp" | "transcribe-cpp" => Ok(BackendType::TranscribeCpp),
+            "cloud_openai" | "cloudopenai" | "cloud-openai" => Ok(BackendType::CloudOpenAi),
             _ => Err(format!("Unknown backend type: {}", s)),
         }
     }
@@ -152,6 +155,9 @@ pub trait StreamingBackend: Send {
 /// TranscribeCpp backend implementation (GGUF ASR models)
 pub mod transcribe_cpp;
 pub use transcribe_cpp::{init_transcribe_cpp_backend, TranscribeCppBackend};
+
+/// Cloud ASR backend (OpenAI-compatible / DashScope HTTP API)
+pub mod cloud_asr;
 
 /// GGUF metadata parser
 pub mod gguf_meta;

@@ -1,5 +1,5 @@
 import { invoke } from '../utils/tauri';
-import type { AppConfig, Model, Scene, BackendType, LlmConfig, LlmProviderConfig, LlmProfile, LlmProviderInstance, GlobalModelConfig } from '../types';
+import type { AppConfig, Model, Scene, BackendType, LlmConfig, LlmProviderConfig, LlmProfile, LlmProviderInstance, GlobalModelConfig, CloudAsrConfig, TestCloudAsrResult } from '../types';
 
 // ============== Rust 数据结构 (与 Rust 后端完全匹配，camelCase) ==============
 
@@ -107,6 +107,8 @@ interface RustAppConfig {
   asrIdleTimeoutSeconds?: number;
   /// 输出文字脚本：简体中文 或 繁体中文
   outputScript?: string;
+  /// 云端 ASR 配置
+  cloudAsr?: CloudAsrConfig;
 }
 
 // ============== Rust LLM 类型 ==============
@@ -274,6 +276,8 @@ function convertConfigFromRust(rust: RustAppConfig): AppConfig {
     asrIdleTimeoutSeconds: rust.asrIdleTimeoutSeconds,
     // 输出文字脚本（类型转换）
     outputScript: rust.outputScript === 'zh-TW' ? 'zh-TW' : rust.outputScript === 'zh-CN' ? 'zh-CN' : undefined,
+    // 云端 ASR 配置
+    cloudAsr: rust.cloudAsr,
   };
 }
 
@@ -324,6 +328,8 @@ function convertConfigToRust(config: AppConfig): RustAppConfig {
     asrIdleTimeoutSeconds: config.asrIdleTimeoutSeconds,
     // 输出文字脚本
     outputScript: config.outputScript,
+    // 云端 ASR 配置
+    cloudAsr: config.cloudAsr,
   };
 }
 
@@ -463,6 +469,18 @@ export async function getModelStoragePath(): Promise<string> {
 
 export async function configExists(): Promise<boolean> {
   return invoke<boolean>('config_exists');
+}
+
+// ============== 云端 ASR API ==============
+
+/// 测试云端 ASR 连接（凭据校验 + 1 秒静音真实请求）
+export async function testCloudAsr(config: CloudAsrConfig): Promise<TestCloudAsrResult> {
+  return invoke<TestCloudAsrResult>('test_cloud_asr', { config });
+}
+
+/// 获取云端 ASR 模型列表（GET {baseUrl}/models）
+export async function listCloudAsrModels(config: CloudAsrConfig): Promise<string[]> {
+  return invoke<string[]>('list_cloud_asr_models', { config });
 }
 
 // ============== ModelPreset 类型 (与 Rust ModelPreset 完全匹配) ==============

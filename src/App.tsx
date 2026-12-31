@@ -1517,7 +1517,9 @@ function App() {
       log.info('[Streaming] Segment transcription ENABLED for this session (always active)');
 
       // 2. Check if model exists (async, after showing panel for instant feedback)
-      const modelDownloaded = await checkModelExists(fullModelId);
+      // 云端 ASR 开启时无需本地模型文件，跳过检查
+      const cloudAsrEnabled = config?.cloudAsr?.enabled === true;
+      const modelDownloaded = cloudAsrEnabled ? true : await checkModelExists(fullModelId);
       if (!modelDownloaded) {
         // Model not found, hide panel and show download dialog
         hideFloatPanelStatus('model-not-found');
@@ -1543,7 +1545,7 @@ function App() {
 
     log.debug('Resetting isProcessingShortcutRef to false');
     isProcessingShortcutRef.current = false;
-  }, [config?.scenes, config?.models, config?.globalModelConfig, downloadStates, showToast, t, showFloatPanelStatus, hideFloatPanelStatus]); // 分段转录始终开启，不依赖配置
+  }, [config?.scenes, config?.models, config?.globalModelConfig, config?.cloudAsr?.enabled, downloadStates, showToast, t, showFloatPanelStatus, hideFloatPanelStatus]); // 分段转录始终开启，不依赖配置
 
   // 【长按录音】处理长按松开停止录音
   const handleStopRecording = useCallback(async () => {

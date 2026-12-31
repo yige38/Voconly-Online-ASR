@@ -352,6 +352,10 @@ fn build_model_list_from_presets(
                     // 未知后端，尝试 gguf 扩展名
                     storage_dir.join(format!("{}.gguf", model.id))
                 }
+                // 云端后端无本地文件（catalog 中不存在云端预设，此分支仅为穷尽匹配）
+                Some(crate::backends::BackendType::CloudOpenAi) => {
+                    storage_dir.join(format!("{}.gguf", model.id))
+                }
             };
 
             let path = if model_path.exists() {

@@ -1,9 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { open } from '@tauri-apps/plugin-dialog';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type { AsrModelWithStatus } from '../services/config';
-import type { Model, GlobalModelConfig } from '../types';
+import type { Model, GlobalModelConfig, CloudAsrConfig, CloudAsrApiStyle } from '../types';
 import {
   getAsrModelList,
   getCustomAsrModelDirs,
@@ -12,6 +12,8 @@ import {
   loadConfig,
   saveConfig,
   parseModelId,
+  testCloudAsr,
+  listCloudAsrModels,
 } from '../services/config';
 import { createLogger } from '../services/log';
 import type { DownloadProgress } from '../services/downloader';
@@ -23,6 +25,17 @@ import AsrModelList, { getDefaultQuant } from './AsrModelList';
 import { getFullModelId } from '../types';
 
 const log = createLogger('ModelConfigPanel');
+
+/** 云端 ASR 默认配置（与 Rust CloudAsrConfig::default 一致） */
+const DEFAULT_CLOUD_ASR: CloudAsrConfig = {
+  enabled: false,
+  baseUrl: '',
+  apiKey: '',
+  model: '',
+  apiStyle: 'auto',
+  timeoutSecs: 120,
+  useSystemProxy: true,
+};
 
 interface ModelConfigPanelProps {
   downloadStates?: Record<string, { downloading: boolean; progress?: DownloadProgress }>;
@@ -65,6 +78,13 @@ export default function ModelConfigPanel({
   const [loading, setLoading] = useState(true);
   const [showCustomDirModal, setShowCustomDirModal] = useState(false);
 
+  // 云端 ASR 状态
+  const [cloudAsr, setCloudAsr] = useState<CloudAsrConfig>(DEFAULT_CLOUD_ASR);
+  const [cloudModels, setCloudModels] = useState<string[]>([]);
+  const [testingCloud, setTestingCloud] = useState(false);
+  const [fetchingCloudModels, setFetchingCloudModels] = useState(false);
+  const cloudLoadedRef = useRef(false);
+
   // Load data
   useEffect(() => {
     const loadData = async () => {
@@ -78,6 +98,8 @@ export default function ModelConfigPanel({
         setAsrModels(asrResult);
         setCustomDirs(customDirsResult);
         setGlobalModelConfig(configResult.globalModelConfig || null);
+        setCloudAsr(configResult.cloudAsr ?? DEFAULT_CLOUD_ASR);
+        cloudLoadedRef.current = true;
         log.info(
           `Loaded ${asrResult.length} ASR models, ${customDirsResult.length} custom dirs`
         );
@@ -183,6 +205,81 @@ export default function ModelConfigPanel({
 
     triggerPendingDownload();
   }, [pendingDownloadModelId, loading, asrModels, onDownload, onPendingDownloadHandled, modelQuantPrefs, showToast]);
+
+  // 云端 ASR 配置变更：防抖自动保存（与面板其他配置的即时保存风格一致）
+  useEffect(() => {
+    if (!cloudLoadedRef.current) return;
+    const timer = setTimeout(async () => {
+      try {
+        const config = await loadConfig();
+        await saveConfig({ ...config, cloudAsr });
+        onConfigUpdate?.();
+      } catch (err) {
+        log.error(`Failed to save cloud ASR config: ${err}`);
+        showToast({
+          type: 'error',
+          title: t('common.error'),
+          description: String(err),
+        });
+      }
+    }, 600);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudAsr]);
+
+  // 切换云端 ASR 开关
+  const handleToggleCloudAsr = useCallback(() => {
+    setCloudAsr((prev) => ({ ...prev, enabled: !prev.enabled }));
+  }, []);
+
+  // 测试云端 ASR 连接
+  const handleTestCloudAsr = useCallback(async () => {
+    setTestingCloud(true);
+    try {
+      const result = await testCloudAsr(cloudAsr);
+      showToast({
+        type: result.ok ? 'success' : 'error',
+        title: result.ok ? t('modelConfig.cloudAsrTestOk') : t('modelConfig.cloudAsrTestFailed'),
+        description: result.message,
+      });
+    } catch (err) {
+      log.error(`Cloud ASR test failed: ${err}`);
+      showToast({
+        type: 'error',
+        title: t('modelConfig.cloudAsrTestFailed'),
+        description: String(err),
+      });
+    } finally {
+      setTestingCloud(false);
+    }
+  }, [cloudAsr, showToast, t]);
+
+  // 自动获取云端模型列表
+  const handleFetchCloudModels = useCallback(async () => {
+    setFetchingCloudModels(true);
+    try {
+      const models = await listCloudAsrModels(cloudAsr);
+      setCloudModels(models);
+      // 模型名为空时自动选中第一个 ASR 模型（否则选第一个）
+      if (!cloudAsr.model.trim() && models.length > 0) {
+        const preferred = models.find((m) => m.toLowerCase().includes('asr')) ?? models[0];
+        setCloudAsr((prev) => ({ ...prev, model: preferred }));
+      }
+      showToast({
+        type: 'success',
+        title: t('modelConfig.cloudAsrModelsFetched', { count: models.length }),
+      });
+    } catch (err) {
+      log.error(`Failed to fetch cloud models: ${err}`);
+      showToast({
+        type: 'error',
+        title: t('common.error'),
+        description: String(err),
+      });
+    } finally {
+      setFetchingCloudModels(false);
+    }
+  }, [cloudAsr, showToast, t]);
 
   // Handlers
   // Handle ASR model selection
@@ -322,6 +419,8 @@ export default function ModelConfigPanel({
 
   // Check if any ASR model is downloaded
   const hasDownloadedAsr = asrModels.some((m) => m.downloaded);
+  // 云端 ASR 开启时，本地模型不再是必选项
+  const asrSatisfied = hasDownloadedAsr || cloudAsr.enabled;
 
   if (loading) {
     return (
@@ -339,6 +438,144 @@ export default function ModelConfigPanel({
         <p className="text-sm text-gray-600">{t('modelConfig.subtitle')}</p>
       </div>
 
+      {/* Section 0: Cloud ASR (OpenAI-compatible) */}
+      <section className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-visible">
+        <div className="px-5 py-4 bg-gray-50/50 border-b border-gray-100">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-gray-100 text-gray-500">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
+                </svg>
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-gray-900">{t('modelConfig.cloudAsrTitle')}</h2>
+                  {cloudAsr.enabled && (
+                    <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-gray-700 text-white rounded-full">
+                      <CheckIcon className="w-3 h-3" />
+                      {t('models.ready')}
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm text-gray-500 mt-0.5">{t('modelConfig.cloudAsrSubtitle')}</p>
+              </div>
+            </div>
+            {/* Enable toggle */}
+            <button
+              role="switch"
+              aria-checked={cloudAsr.enabled}
+              onClick={handleToggleCloudAsr}
+              className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors ${cloudAsr.enabled ? 'bg-gray-900' : 'bg-gray-200'}`}
+              title={t('modelConfig.cloudAsrEnable')}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${cloudAsr.enabled ? 'translate-x-6' : 'translate-x-1'}`}
+              />
+            </button>
+          </div>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {/* 开启时提示：本地模型将被忽略 */}
+          {cloudAsr.enabled && (
+            <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
+              <p className="text-sm text-blue-800">{t('modelConfig.cloudAsrLocalIgnored')}</p>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* 接口地址 */}
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-gray-600 mb-1">{t('modelConfig.cloudAsrBaseUrl')}</label>
+              <input
+                type="text"
+                value={cloudAsr.baseUrl}
+                onChange={(e) => setCloudAsr((prev) => ({ ...prev, baseUrl: e.target.value }))}
+                placeholder={t('modelConfig.cloudAsrBaseUrlPlaceholder')}
+                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-300"
+              />
+            </div>
+            {/* API Key */}
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">{t('modelConfig.cloudAsrApiKey')}</label>
+              <input
+                type="password"
+                value={cloudAsr.apiKey}
+                onChange={(e) => setCloudAsr((prev) => ({ ...prev, apiKey: e.target.value }))}
+                placeholder="sk-..."
+                autoComplete="off"
+                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-300"
+              />
+            </div>
+            {/* 模型名称（可自动获取） */}
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">{t('modelConfig.cloudAsrModel')}</label>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  list="cloud-asr-models"
+                  value={cloudAsr.model}
+                  onChange={(e) => setCloudAsr((prev) => ({ ...prev, model: e.target.value }))}
+                  placeholder={t('modelConfig.cloudAsrModelPlaceholder')}
+                  className="flex-1 min-w-0 px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-gray-300"
+                />
+                <datalist id="cloud-asr-models">
+                  {cloudModels.map((m) => (
+                    <option key={m} value={m} />
+                  ))}
+                </datalist>
+                <button
+                  onClick={handleFetchCloudModels}
+                  disabled={fetchingCloudModels || !cloudAsr.baseUrl.trim()}
+                  className="flex-shrink-0 px-3 py-2 text-xs font-medium text-gray-600 bg-gray-100 border border-gray-200 rounded-lg hover:bg-gray-200 hover:text-gray-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                >
+                  {fetchingCloudModels ? t('modelConfig.cloudAsrFetchingModels') : t('modelConfig.cloudAsrFetchModels')}
+                </button>
+              </div>
+            </div>
+            {/* 请求方式 */}
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">{t('modelConfig.cloudAsrApiStyle')}</label>
+              <select
+                value={cloudAsr.apiStyle}
+                onChange={(e) => setCloudAsr((prev) => ({ ...prev, apiStyle: e.target.value as CloudAsrApiStyle }))}
+                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-gray-300"
+              >
+                <option value="auto">{t('modelConfig.cloudAsrStyleAuto')}</option>
+                <option value="transcriptions">{t('modelConfig.cloudAsrStyleTranscriptions')}</option>
+                <option value="chat_audio">{t('modelConfig.cloudAsrStyleChatAudio')}</option>
+                <option value="dashscope">{t('modelConfig.cloudAsrStyleDashscope')}</option>
+              </select>
+            </div>
+            {/* 测试连接 */}
+            <div className="flex items-end">
+              <button
+                onClick={handleTestCloudAsr}
+                disabled={testingCloud || !cloudAsr.baseUrl.trim() || !cloudAsr.model.trim()}
+                className="px-4 py-2 text-sm font-medium text-white bg-gray-900 rounded-lg hover:bg-gray-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              >
+                {testingCloud ? t('modelConfig.cloudAsrTesting') : t('modelConfig.cloudAsrTest')}
+              </button>
+            </div>
+          </div>
+
+          {/* 系统代理开关 */}
+          <div className="pt-1 border-t border-gray-100">
+            <label className="flex items-center gap-2 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={cloudAsr.useSystemProxy}
+                onChange={(e) => setCloudAsr((prev) => ({ ...prev, useSystemProxy: e.target.checked }))}
+                className="w-4 h-4 accent-gray-900"
+              />
+              <span className="text-sm text-gray-700">{t('modelConfig.cloudAsrUseProxy')}</span>
+            </label>
+            <p className="text-xs text-gray-500 mt-1 ml-6">{t('modelConfig.cloudAsrUseProxyDesc')}</p>
+          </div>
+        </div>
+      </section>
+
       {/* Section 1: ASR Models - Voice to Text */}
       <section className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-visible">
         <div className="px-5 py-4 bg-gray-50/50 border-b border-gray-100">
@@ -352,7 +589,7 @@ export default function ModelConfigPanel({
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-semibold text-gray-900">{t('modelConfig.asrTitle')}</h2>
-                  {hasDownloadedAsr ? (
+                  {asrSatisfied ? (
                     <>
                       <span className="flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-gray-700 text-white rounded-full">
                         <CheckIcon className="w-3 h-3" />
@@ -387,7 +624,7 @@ export default function ModelConfigPanel({
                     </>
                   ) : (
                     <span className="px-2 py-0.5 text-xs font-medium bg-red-50 text-red-600 rounded-full border border-red-200">
-                      必须选择
+                      {t('modelConfig.asrRequiredBadge')}
                     </span>
                   )}
                 </div>
@@ -410,7 +647,7 @@ export default function ModelConfigPanel({
 
         <div className="p-5">
           {/* Warning for no ASR */}
-          {!hasDownloadedAsr && (
+          {!asrSatisfied && (
             <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg mb-4">
               <p className="text-sm text-amber-800">{t('modelConfig.asrRequired')}</p>
             </div>
